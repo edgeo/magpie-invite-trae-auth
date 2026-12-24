@@ -1,0 +1,32 @@
+{
+  "name": "magpie-invite-trae-auth",
+  "version": "0.2.82-local.1",
+  "description": "Fork of @magpie-community/opencode-trae-auth 0.2.82 with strict exact-callback validation and one-time localhost claim for Magpie",
+  "type": "module",
+  "main": "./opencode.mjs",
+  "exports": {
+    ".": "./opencode2.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "opencode.mjs",
+    "opencode2.mjs",
+    "README.md",
+    "FORK.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "trae",
+    "trae-cn",
+    "trae-global",
+    "bytedance"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/edgeo/magpie-invite-trae-auth.git"
+  }
+}

@@ -1,0 +1,100 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -1,3 +1,7 @@
++// Local fork of @magpie-community/opencode-trae-auth 0.2.82 (MIT).
++// Modified for magpie-invite: strict loopback callback URL validation.
++// Source and change notes: FORK.md; upstream license: LICENSE.
++//
+ // Trae CN (trae.cn), ByteDance's AI IDE, as the IDE signs in to it and
+ // asks its models: trae.cn's authorization page sends the browser back to
+ // a callback on 127.0.0.1 with the account's Cloud-IDE-JWT and refresh
+@@ -1088,35 +1092,72 @@
+ // or the tenant's SSO has to start on the console (@yalifesign on X). The
+ // console's page calls back with userJwt, userInfo, refreshToken and host
+ // (its own Api host), which signedIn reads as before.
++const CALLBACK_MAX = 32 * 1024
++
++function callbackQuery(raw, authority) {
++  if (raw.length > CALLBACK_MAX) throw new Error("that callback address is too long")
++  const origin = `http://${authority}`
++  let url
++  try {
++    if (raw.startsWith("//")) throw new Error()
++    url = raw.startsWith("/") ? new URL(raw, origin) : new URL(raw)
++  } catch {
++    throw new Error("that callback address is not valid")
++  }
++  if (url.protocol !== "http:" || url.host !== authority || url.pathname !== "/authorize") {
++    throw new Error("that callback address is not from this sign-in")
++  }
++  const seen = new Set()
++  for (const [key, value] of url.searchParams) {
++    if (seen.has(key)) throw new Error(`the callback repeated ${key}`)
++    seen.add(key)
++    if (value.length > 16 * 1024) throw new Error(`the callback's ${key} is too long`)
++  }
++  if ((url.searchParams.get("error_description")?.length ?? 0) > 2048) {
++    throw new Error("that callback's error is too long")
++  }
++  return url.searchParams
++}
++
+ async function browserSignIn(site, { enterprise = false } = {}) {
+   const device = newDevice(site)
+   const trace = randomUUID()
+   let over = false
++  let claimed = false
+   let settle
++  let callback
++  let authority
+   const done = new Promise((r) => (settle = r))
+   const finish = (result) => {
+     if (over) return
+     over = true
+     settle(result)
+   }
+-  const server = createServer(async (req, res) => {
++  const server = createServer({ maxHeaderSize: 64 * 1024 }, async (req, res) => {
+     // the site's page may call the callback from script as well as open it
+     const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" }
+     if (req.method === "OPTIONS") return res.writeHead(204, cors).end()
+-    const url = new URL(req.url ?? "/", "http://127.0.0.1")
+     const html = (body) => {
+       res.writeHead(200, { ...cors, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
+       res.end(body)
+     }
+-    if (url.pathname !== "/authorize") return res.writeHead(404, cors).end()
+-    const q = url.searchParams
++    let q
++    try {
++      if (req.headers.host !== authority) throw new Error("that callback address is not from this sign-in")
++      q = callbackQuery(req.url ?? "/", authority)
++    } catch (error) {
++      res.writeHead(400, { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" })
++      return res.end(error.message)
++    }
+     if (over) return html(page(false, "This sign-in is over", "Start it again in magpie."))
+-    if (q.get("error")) {
+-      const msg = q.get("error_description") || q.get("error")
++    if (claimed) return html(page(false, "This sign-in is over", "Start it again in magpie."))
++    if (q.has("error")) {
++      const msg = q.get("error_description") || q.get("error") || "the sign-in was denied"
+       finish({ type: "failed", error: msg })
+       return html(page(false, "Sign-in didn't finish", msg))
+     }
+     if (!q.get("userJwt") && !q.get("refreshToken")) return html(page(false, "Nothing to sign in with", `${site.webHost} sent no token; start the sign-in again.`))
++    claimed = true
+     try {
+       const s = await signedIn(q, device, site, { enterprise })
+       finish({ ...toAuth(s, site), type: "success" })
+@@ -1130,7 +1171,9 @@
+     server.once("error", reject)
+     server.listen(0, "127.0.0.1", resolve)
+   })
+-  const callback = `http://127.0.0.1:${server.address().port}/authorize`
++  const callbackURL = new URL(`http://127.0.0.1:${server.address().port}/authorize`)
++  callback = callbackURL.toString()
++  authority = callbackURL.host
+   const timer = setTimeout(() => finish({ type: "failed", error: "the sign-in timed out" }), SIGN_IN_TIMEOUT)
+   done.then(() => {
+     clearTimeout(timer)
